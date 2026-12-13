@@ -169,6 +169,20 @@ pre.submit{white-space:pre-wrap;background:#FFFDFA;border:2px dashed var(--line)
   .brand{font-size:17px}
   .brand .mini{width:30px;height:30px}
 }
+.ded li.void{background:#F3F8F3;border:2px dashed var(--leaf)}
+.ded li.void .q{background:#E9E4DF;color:var(--sub)}
+.ded li.void .pt,.ded li.void .old{color:var(--sub);text-decoration:line-through}
+.ded li.void .voidnote{margin-top:6px;font-weight:800;color:var(--leaf-dark)}
+.adjbar{background:var(--leaf-light);border:2px solid var(--leaf);border-radius:14px;padding:10px 14px;font-size:14px;font-weight:700;margin-bottom:14px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.sumtable{width:100%;border-collapse:collapse;margin-top:12px;font-size:15px}
+.sumtable th,.sumtable td{padding:10px 8px;border-bottom:2px solid var(--line);text-align:center}
+.sumtable th{font-size:12px;color:var(--sub);font-weight:800}
+.sumtable td.t{text-align:left;font-weight:700}
+.plus{color:var(--leaf-dark);font-weight:800}
+.adjitem{border:2px solid var(--leaf);background:#F6FBF6;border-radius:14px;padding:12px 14px;margin-top:10px;font-size:14px}
+.adjitem .q{display:inline-block;background:#E9E4DF;color:var(--sub);border-radius:6px;padding:0 6px;font-weight:700}
+.notice{white-space:pre-wrap;font-size:14px;line-height:1.8}
+.entry{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:16px}
 </style>
 </head>
 <body>
@@ -267,6 +281,7 @@ const S = {
   demo: !API_URL,
   cls: null, num: null, persona: null,
   config: DEMO_CONFIG, tasks: [], progress: {},
+  adjust: {}, finalNotice: '',
   current: null, lastResult: null,
 };
 const $ = (sel) => document.querySelector(sel);
@@ -454,6 +469,7 @@ async function doLogin() {
     S.config = Object.assign({}, DEMO_CONFIG, res.config || {});
     S.tasks = res.tasks || [];
     S.progress = res.progress || {};
+    S.adjust = res.adjust || {}; S.finalNotice = res.finalNotice || '';
     store('last_login', { cls, num });
     sstore('login', { cls, num });
     S.persona = store('persona_' + cls + '_' + num);
@@ -464,7 +480,7 @@ async function doLogin() {
 }
 
 function logout() {
-  S.cls = S.num = S.persona = null; S.tasks = []; S.progress = {};
+  S.cls = S.num = S.persona = null; S.tasks = []; S.progress = {}; S.adjust = {}; S.finalNotice = '';
   try { sessionStorage.removeItem('login'); } catch (e) {}
   renderLogin();
 }
@@ -499,13 +515,27 @@ function attemptsLeft(step) {
   if (!t || !t.maxAttempts) return Infinity;
   return Math.max(0, t.maxAttempts - p.attempts);
 }
+// 採点修正（先生が取り消した減点）を反映した点数
+function adjOf(step) { return S.adjust[step] || { points: 0, items: [] }; }
+function maxOf(step) { const p = S.progress[step]; return (p && p.last && p.last.maxTotal) || 20; }
+function finalScore(step) {
+  const p = S.progress[step];
+  if (!p || !p.attempts) return null;
+  return Math.max(0, Math.min(maxOf(step), p.best + adjOf(step).points));
+}
+function passedFinal(step) {
+  const p = S.progress[step];
+  if (!p || !p.attempts) return false;
+  return p.passed || finalScore(step) >= Number(S.config.pass_score || 16);
+}
+function signed(n) { return (n > 0 ? '＋' : '−') + Math.abs(n); }
 function stepState(step) {
   const p = S.progress[step] || { attempts: 0, best: 0, passed: false };
   const idx = S.tasks.findIndex((t) => t.step === step);
   const prev = idx > 0 ? S.progress[S.tasks[idx - 1].step] : null;
   const unlocked = idx === 0 || (prev && prev.attempts > 0);
   if (!unlocked) return 'locked';
-  if (p.passed) return 'passed';
+  if (passedFinal(step)) return 'passed';
   if (p.attempts > 0) return attemptsLeft(step) > 0 ? 'failed' : 'done';
   return 'open';
 }
@@ -545,7 +575,7 @@ function mapSVG() {
     s += '<text x="' + x + '" y="' + (y + 8) + '" text-anchor="middle" font-size="22" font-weight="800" fill="' + tcol + '">' + inner + '</text>';
     if (p.attempts > 0) {
       s += '<rect x="' + (x - 26) + '" y="' + (y + 38) + '" width="52" height="20" rx="10" fill="' + badgeBg + '"/>';
-      s += '<text x="' + x + '" y="' + (y + 52) + '" text-anchor="middle" font-size="12" font-weight="800" fill="' + badgeFg + '">' + p.best + '/20</text>';
+      s += '<text x="' + x + '" y="' + (y + 52) + '" text-anchor="middle" font-size="12" font-weight="800" fill="' + badgeFg + '">' + finalScore(t.step) + '/20</text>';
     }
     const shortTitle = t.title.replace(/^確認テスト[：:]/, '');
     s += '<text x="' + x + '" y="' + (y + 76) + '" text-anchor="middle" font-size="12" font-weight="700" fill="' + (st === 'locked' ? '#B9ADA3' : '#3B3330') + '">' + esc(shortTitle.length > 13 ? shortTitle.slice(0, 12) + '…' : shortTitle) + '</text>';
@@ -576,7 +606,7 @@ function renderHome() {
 
   const cards = S.tasks.map((t) => {
     const st = stepState(t.step); const p = S.progress[t.step] || {};
-    const label = STATE_LABEL[st] + (p.attempts ? ' ' + p.best + '/20' : '');
+    const label = STATE_LABEL[st] + (p.attempts ? ' ' + finalScore(t.step) + '/20' : '');
     let btn = '';
     if (st === 'open') btn = '<button class="btn primary small" onclick="openStep(' + t.step + ')">はじめる</button>';
     else if (st === 'failed') btn = '<button class="btn leaf small" onclick="openStep(' + t.step + ')">再挑戦する</button>';
@@ -586,6 +616,13 @@ function renderHome() {
       '<div class="muted">' + (st === 'locked' ? '前のステップを送ると開きます' : note) + (p.attempts ? '　｜　提出 ' + p.attempts + ' 回' : '') + '</div>' + btn + '</div>';
   }).join('');
 
+  const hasAdj = S.tasks.some((t) => adjOf(t.step).points !== 0);
+  const entry = done > 0
+    ? '<div class="card soft entry"><div><b>総合成績</b><div class="muted">' +
+        (hasAdj ? 'あなたの採点に修正があります。理由といっしょに確認してください。' : (S.finalNotice ? '全ステップの合計点と、採点の訂正のお知らせを確認できます。' : '全ステップの合計点を確認できます。')) +
+      '</div></div><button class="btn ' + (allDone || hasAdj ? 'primary' : 'ghost') + '" onclick="renderSummary()">総合成績を見る</button></div>'
+    : '';
+
   render(
     '<div class="home-head">' +
       '<div><h1>' + esc(S.persona) + 'のメール修行</h1>' +
@@ -594,6 +631,7 @@ function renderHome() {
       '<div class="card soft" style="min-width:240px"><div class="muted">提出したステップ</div><div class="total">' + done + '<small> / ' + n + '</small></div><div class="progress"><div style="width:' + (n ? (done / n) * 100 : 0) + '%"></div></div><div class="muted" style="margin-top:6px">' + (allDone ? '修了！（合格 ' + passed + ' / ' + n + '）' : '修了まであと ' + (n - done) + ' ステップ') + '</div></div>' +
     '</div>' +
     '<div class="card">' + mapSVG() + '</div>' +
+    entry +
     '<div class="steps">' + cards + '</div>'
   );
   document.querySelectorAll('.map .node').forEach((g) => {
@@ -687,6 +725,8 @@ async function submitMail(t, subject, body) {
   try {
     const res = await api('grade', { cls: S.cls, num: S.num, persona: S.persona, step: t.step, subject, body });
     S.progress = res.progress || S.progress;
+    if (res.adjust) S.adjust = res.adjust;
+    if (res.finalNotice != null) S.finalNotice = res.finalNotice;
     try { localStorage.removeItem('draft_' + S.cls + '_' + S.num + '_' + t.step); } catch (e) {}
     showLoading(false);
     renderResult(Object.assign({ task: t, subject, body }, res), false);
@@ -697,6 +737,55 @@ async function submitMail(t, subject, body) {
   } finally {
     sending = false;
   }
+}
+
+// ---------- 総合成績 ----------
+function renderSummary() {
+  const c = S.config;
+  let total = 0, before = 0, max = 0, notDone = 0;
+  const rows = S.tasks.map((t) => {
+    const p = S.progress[t.step];
+    const m = maxOf(t.step);
+    max += m;
+    const name = 'ステップ' + t.step + '　' + esc(t.title);
+    if (!p || !p.attempts) { notDone++; return '<tr><td class="t">' + name + '</td><td colspan="4" class="muted">まだ提出していません（0点として計算）</td></tr>'; }
+    const a = adjOf(t.step).points;
+    const f = finalScore(t.step);
+    total += f; before += p.best;
+    return '<tr><td class="t">' + name + ' <button class="linkbtn" onclick="renderReview(' + t.step + ')">講評を見る</button></td>' +
+      '<td>' + p.best + '</td>' +
+      '<td>' + (a ? '<span class="plus">' + signed(a) + '</span>' : '—') + '</td>' +
+      '<td><b>' + f + '</b> / ' + m + '</td>' +
+      '<td>' + (passedFinal(t.step) ? '<span class="status passed">合格</span>' : '<span class="status failed">不合格</span>') + '</td></tr>';
+  }).join('');
+
+  const adjCards = S.tasks.filter((t) => (S.progress[t.step] || {}).attempts > 0).map((t) => adjOf(t.step).items.map((a) =>
+    '<div class="adjitem"><b>ステップ' + t.step + '　' + esc(t.title) + '</b>　<span class="plus">' + signed(a.points) + '点</span>' +
+      '<div style="margin-top:6px">' + esc(a.reason) + '</div>' +
+      (a.quote ? '<div class="muted" style="margin-top:6px">減点されていた箇所：<span class="q">' + esc(a.quote) + '</span></div>' : '') +
+    '</div>').join('')).join('');
+
+  render(
+    '<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn ghost small" onclick="renderHome()">◀ マップにもどる</button></div>' +
+    '<div class="card">' +
+      '<div class="result-head">' +
+        '<div style="width:110px">' + charSVG(notDone ? 'normal' : 'happy') + '</div>' +
+        '<div><div class="muted">' + esc(S.cls) + '　' + esc(S.num) + '番　総合成績</div>' +
+          '<div class="total">' + total + '<small> / ' + max + '点</small></div>' +
+          (before !== total ? '<div class="muted">採点時の合計 ' + before + '点 → 修正後 ' + total + '点</div>' : '') +
+        '</div><div></div>' +
+      '</div>' +
+      '<div class="bubble" style="display:block;max-width:none;margin-top:14px"><b>' + esc(c.character_name) + '：</b>' +
+        (notDone ? 'ここまでの成績だよ。まだ提出していないステップは点数に入っていません。' : '全ステップおつかれさま！ これがあなたの総合成績だよ。') +
+        (S.finalNotice ? ' 下の「採点の訂正について」も、かならず読んでね。' : '') + '</div>' +
+      '<table class="sumtable"><tr><th style="text-align:left">ステップ</th><th>採点時</th><th>修正</th><th>最終の点</th><th>判定</th></tr>' + rows + '</table>' +
+      '<p class="muted" style="margin-top:8px">合格ラインは各ステップ ' + esc(c.pass_score) + ' 点です。</p>' +
+    '</div>' +
+    '<div class="card" style="margin-top:16px"><h3 style="margin:0 0 4px">あなたの採点の修正</h3>' +
+      (adjCards || '<p class="muted" style="margin:6px 0 0">あなたの点数に修正はありません。</p>') +
+    '</div>' +
+    (S.finalNotice ? '<div class="card" style="margin-top:16px"><h3 style="margin:0 0 8px">採点の訂正について（全員へのお知らせ）</h3><div class="notice">' + esc(S.finalNotice) + '</div></div>' : '')
+  );
 }
 
 // ---------- 見返し ----------
@@ -712,20 +801,34 @@ function renderReview(step) {
 function renderResult(R, review) {
   const r = R.result, t = R.task, c = S.config;
   const left = attemptsLeft(t.step);
-  const canRetry = !r.pass && left > 0;
+  // 見返しのときは、先生が取り消した減点（採点修正）を反映する
+  const adj = review ? adjOf(t.step) : { points: 0, items: [] };
+  const norm = (x) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim();
+  const isVoid = (it, d) => adj.items.some((a) => a.quote && norm(a.quote) === norm(d.quote) && (!a.item || a.item === it.name));
+  const total2 = Math.max(0, Math.min(R.maxTotal, r.total + adj.points));
+  const pass2 = r.pass || total2 >= Number(c.pass_score || 16);
+  const canRetry = !pass2 && left > 0;
   const items = r.items.map((it) => {
-    const dots = Array.from({ length: it.max }, (_, i) => '<i class="' + (i < it.score ? 'on' : '') + '"></i>').join('');
-    const ded = it.deductions.length ? '<ul class="ded">' + it.deductions.map((d) => '<li>' + (d.points ? '<span class="pt">−' + d.points + '</span>' : '') + (d.quote ? '<span class="q">' + esc(d.quote) + '</span>' : '') + esc(d.reason) + '</li>').join('') + '</ul>' : '';
-    return '<div class="item"><div class="top"><span class="name">' + esc(it.name) + '</span><span class="row" style="gap:8px"><span class="dots">' + dots + '</span><b>' + it.score + '/' + it.max + '</b></span></div>' + (it.comment ? '<div class="comment">' + esc(it.comment) + '</div>' : '') + ded + '</div>';
+    const back = it.deductions.reduce((s, d) => s + (isVoid(it, d) ? (d.points || 0) : 0), 0);
+    const sc = Math.min(it.max, it.score + back);
+    const dots = Array.from({ length: it.max }, (_, i) => '<i class="' + (i < sc ? 'on' : '') + '"></i>').join('');
+    const ded = it.deductions.length ? '<ul class="ded">' + it.deductions.map((d) => {
+      const head = (d.points ? '<span class="pt">−' + d.points + '</span>' : '') + (d.quote ? '<span class="q">' + esc(d.quote) + '</span>' : '');
+      return isVoid(it, d)
+        ? '<li class="void">' + head + '<span class="old">' + esc(d.reason) + '</span><div class="voidnote">✔ この減点は取り消しました（採点の誤りでした）</div></li>'
+        : '<li>' + head + esc(d.reason) + '</li>';
+    }).join('') + '</ul>' : '';
+    return '<div class="item"><div class="top"><span class="name">' + esc(it.name) + '</span><span class="row" style="gap:8px"><span class="dots">' + dots + '</span><b>' + sc + '/' + it.max + '</b>' + (back ? '<span class="plus">修正後</span>' : '') + '</span></div>' + (it.comment ? '<div class="comment">' + esc(it.comment) + '</div>' : '') + ded + '</div>';
   }).join('');
   const mailBlock = '<details' + (review ? ' open' : '') + '><summary>送ったメールを見る</summary><div class="incoming" style="margin-top:8px;background:#FFFDFA;border-color:var(--line)">' + '件名：' + esc(R.subject) + '\n\n' + esc(R.body) + '</div></details>';
   render(
     '<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn ghost small" onclick="renderHome()">◀ マップにもどる</button>' + (review ? '<span class="status done">提出済みの結果（' + esc(R.timestamp || '') + '）</span>' : '') + '</div>' +
     '<div class="card">' +
+      (adj.points ? '<div class="adjbar"><span>このステップの採点には修正があります（' + signed(adj.points) + '点）。取り消した減点には印をつけています。</span><button class="btn ghost small" onclick="renderSummary()">理由を見る</button></div>' : '') +
       '<div class="result-head">' +
-        '<div class="stamp ' + (r.pass ? 'pass' : 'fail') + '">' + (r.pass ? '合格！' : 'もう<br>少し！') + '</div>' +
-        '<div><div class="muted">ステップ ' + t.step + '　' + esc(t.title) + '</div><div class="total">' + r.total + '<small> / ' + R.maxTotal + '点</small></div><div class="muted">合格ラインは ' + c.pass_score + ' 点　｜　照合コード ' + esc(R.code) + '</div></div>' +
-        '<div style="width:110px">' + charSVG(r.pass ? 'happy' : 'sad') + '</div>' +
+        '<div class="stamp ' + (pass2 ? 'pass' : 'fail') + '">' + (pass2 ? '合格！' : 'もう<br>少し！') + '</div>' +
+        '<div><div class="muted">ステップ ' + t.step + '　' + esc(t.title) + '</div><div class="total">' + total2 + '<small> / ' + R.maxTotal + '点</small></div>' + (adj.points ? '<div class="muted">採点時 ' + r.total + '点 → 修正後 ' + total2 + '点</div>' : '') + '<div class="muted">合格ラインは ' + c.pass_score + ' 点　｜　照合コード ' + esc(R.code) + '</div></div>' +
+        '<div style="width:110px">' + charSVG(pass2 ? 'happy' : 'sad') + '</div>' +
       '</div>' +
       '<div class="bubble" style="display:block;max-width:none;margin-top:14px"><b>' + esc(c.character_name) + '：</b>' + esc(r.summary) + '</div>' +
       (r.flags && r.flags.personal_info ? '<div class="warn">⚠ 本名や本当の連絡先らしきものが入っています。メールの中では「' + esc(S.persona) + '」の設定だけを使ってね。</div>' : '') +
@@ -738,7 +841,7 @@ function renderResult(R, review) {
         (canRetry ? '<button class="btn primary" onclick="openStep(' + t.step + ')">直してもう一度送る</button>' : '') +
         '<button class="btn ghost" onclick="renderHome()">マップにもどる</button>' +
       '</div>' +
-      '<p class="muted" style="margin-top:10px">コピーしたテキストを Moodle の課題に貼り付けて提出します。' + (canRetry ? '不合格でも提出はできますが、合格するまで挑戦しよう。' : '') + (!canRetry && !r.pass ? 'このステップの提出はこれで終わりです。指摘を次のステップに活かそう。' : '') + '</p>' +
+      '<p class="muted" style="margin-top:10px">コピーしたテキストを Moodle の課題に貼り付けて提出します。' + (canRetry ? '不合格でも提出はできますが、合格するまで挑戦しよう。' : '') + (!canRetry && !pass2 ? 'このステップの提出はこれで終わりです。指摘を次のステップに活かそう。' : '') + '</p>' +
       '<details><summary>提出用テキストを見る</summary><pre class="submit">' + esc(R.submitText) + '</pre></details>' +
     '</div>'
   );
@@ -768,6 +871,7 @@ async function copyText(text) {
       S.cls = saved.cls; S.num = saved.num;
       S.config = Object.assign({}, DEMO_CONFIG, res.config || {});
       S.tasks = res.tasks || []; S.progress = res.progress || {};
+      S.adjust = res.adjust || {}; S.finalNotice = res.finalNotice || '';
       S.persona = store('persona_' + S.cls + '_' + S.num);
       if (!S.persona) renderPersona(); else renderHome();
       return;
